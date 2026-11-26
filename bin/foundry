@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// foundry: drive a Foundry world from a Claude Code cloud session, as the Claude GM user.
+// Run `foundry help` for commands. See README.md.
+
+import { request } from 'node:http';
+import { spawn } from 'node:child_process';
+import { openSync, readFileSync, existsSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { config } from '../lib/config.mjs';
+
+const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
+const DAEMON = join(HERE, '..', 'lib', 'daemon.mjs');
+
+const HELP = `foundry: drive ${config.url || 'the Foundry world (FOUNDRY_URL unset)'} as the Claude GM
+
+  foundry start                 open the browser and log in (other commands do this when needed)
+  foundry status                logged in? which user and world
+  foundry eval '<js>'           run JS in the Foundry page, print the result as JSON
+                                (an expression like 'GM.board()', or a body with 'return'; await works)
+  foundry eval -f file.js       ... from a file;  foundry eval -  ... from stdin
+  foundry screenshot [out.png] [--full] [--selector '#sidebar']
+  foundry upload <file>... --to <folder> [--source data]
+                                upload into Foundry's user data; prints the paths to use
+  foundry console [n] [--kind error]
+                                recent browser console messages, page errors, dialogs
+  foundry reload                log in again and reload the page
+  foundry stop                  close the browser
+
+Options for eval: --depth N (default 12), --max-array N (default 500), --raw (print strings without quotes)
+Exit code is 1 when the command or the JS fails.`;
+
+function send(payload, timeout = 300_000) {
+  return new Promise((ok, fail) => {
+    const req = request({ socketPath: config.socket, path: '/', method: 'POST', timeout }, (res) => {
+      let body = '';
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => { try { ok(JSON.parse(body)); } catch (e) { fail(e); } });
+    });
+    req.on('error', fail);
+    req.on('timeout', () => req.destroy(new Error('timed out waiting for the bridge')));
+    req.end(JSON.stringify(payload));
+  });
+}
+
+const running = () => send({ cmd: 'status' }, 5_000).then(() => true, () => false);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function logTail(n = 15) {
+  try { return readFileSync(config.logFile, 'utf8').trim().split('\n').slice(-n).join('\n'); } catch { return ''; }
+}
+
+async function start() {
+  if (!config.url) die('FOUNDRY_URL is not set (it should come from the cloud environment).');
+  if (!(await running())) {
+    const log = openSync(config.logFile, 'a');
+    spawn(process.execPath, [DAEMON], { detached: true, stdio: ['ignore', log, log], env: process.env }).unref();
+  }
+  const deadline = Date.now() + 240_000;
+  let last;
+  while (Date.now() < deadline) {
+    const s = await send({ cmd: 'status' }, 5_000).catch(() => null);
+    last = s?.data;
+    if (last?.state === 'ready') return last;
+    if (last?.state === 'error') {
+      await send({ cmd: 'stop' }, 5_000).catch(() => {});
+      die(`Could not log in: ${last.error}\n--- bridge log ---\n${logTail()}`);
+    }
+    await sleep(500);
+  }
+  die(`Timed out logging in (state: ${last?.state || 'bridge not answering'}).\n--- bridge log ---\n${logTail()}`);
+}
+
+function die(msg) { console.error(msg); process.exit(1); }
+function print(v, raw) { console.log(raw && typeof v === 'string' ? v : JSON.stringify(v, null, 2)); }
+
+function opt(args, name, fallback) {
+  const i = args.indexOf(name);
+  if (i < 0) return fallback;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+}
+function flag(args, name) {
+  const i = args.indexOf(name);
+  if (i >= 0) args.splice(i, 1);
+  return i >= 0;
+}
+
+async function main() {
+  const [cmd = 'help', ...args] = process.argv.slice(2);
+  switch (cmd) {
+    case 'help': case '-h': case '--help':
+      return console.log(HELP);
+
+    case 'start': case 'status': {
+      if (cmd === 'start' || await running()) {
+        if (cmd === 'start') await start();
+        const s = await send({ cmd: 'status' });
+        return print(s.data);
+      }
+      return print({ state: 'stopped', foundry: config.url || null });
+    }
+
+    case 'eval': {
+      const depth = Number(opt(args, '--depth', 12));
+      const maxArray = Number(opt(args, '--max-array', 500));
+      const raw = flag(args, '--raw');
+      const file = opt(args, '-f', null);
+      let code;
+      if (file) code = readFileSync(file, 'utf8');
+      else if (args[0] === '-' || args.length === 0) code = readFileSync(0, 'utf8');
+      else code = args.join(' ');
+      await start();
+      const r = await send({ cmd: 'eval', code, depth, maxArray });
+      if (!r.ok) die(`JS error: ${r.error}${r.stack ? `\n${r.stack}` : ''}`);
+      return print(r.result, raw);
+    }
+
+    case 'screenshot': {
+      const fullPage = flag(args, '--full');
+      const selector = opt(args, '--selector', undefined);
+      const path = resolve(args[0] || join(tmpdir(), `foundry-${Date.now()}.png`));
+      await start();
+      const r = await send({ cmd: 'screenshot', path, fullPage, selector });
+      if (!r.ok) die(r.error);
+      return console.log(r.data.path);
+    }
+
+    case 'upload': {
+      const dir = opt(args, '--to', null);
+      const source = opt(args, '--source', 'data');
+      if (!dir || !args.length) die('usage: foundry upload <file>... --to <folder>');
+      const files = args.map((f) => resolve(f));
+      const missing = files.filter((f) => !existsSync(f));
+      if (missing.length) die(`not found: ${missing.join(', ')}`);
+      await start();
+      const r = await send({ cmd: 'upload', files, dir, source }, 600_000);
+      if (!r.ok) die(r.error);
+      return print(r.data);
+    }
+
+    case 'console': {
+      const kind = opt(args, '--kind', undefined);
+      if (!(await running())) die('bridge not running');
+      const r = await send({ cmd: 'console', n: Number(args[0] || 50), kind });
+      return print(r.data);
+    }
+
+    case 'reload': {
+      await start();
+      const r = await send({ cmd: 'reload' });
+      if (!r.ok) die(r.error);
+      return print(r.data);
+    }
+
+    case 'stop': {
+      if (await running()) await send({ cmd: 'stop' }, 5_000).catch(() => {});
+      return print({ state: 'stopped' });
+    }
+
+    default:
+      die(`unknown command: ${cmd}\n\n${HELP}`);
+  }
+}
+
+main().catch((e) => die(e.message));

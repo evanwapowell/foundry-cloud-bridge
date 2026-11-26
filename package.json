@@ -1,0 +1,10 @@
+{
+  "name": "foundry-cloud-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lets Claude Code cloud sessions log into a Foundry VTT world as a dedicated GM user and drive it, without handling passwords.",
+  "type": "module",
+  "bin": { "foundry": "bin/foundry" },
+  "scripts": { "test": "bash test/run.sh" },
+  "engines": { "node": ">=20" }
+}
