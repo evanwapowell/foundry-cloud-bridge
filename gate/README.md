@@ -35,32 +35,21 @@ mkdir -p ~/claude-login && cd ~/claude-login
 curl -fsSLO https://raw.githubusercontent.com/evanwapowell/foundry-cloud-bridge/main/gate/gate.mjs
 ```
 
-Make the token, and keep it on screen. You'll paste it into the Claude Code secure form in step 5, and nowhere
-else.
-
 ```bash
-TOKEN=$(openssl rand -hex 32); echo "$TOKEN"
+curl -fsSLO https://raw.githubusercontent.com/evanwapowell/foundry-cloud-bridge/main/gate/configure.sh
 ```
 
-Write `secrets.json`. It contains the token's hash, not the token. Add one entry per world that has a Claude GM
-user:
+Then run the configure script **yourself, in your own terminal**, not through Claude. It asks for the world id
+(the running world is offered), the Claude GM user id, and its password (input is hidden). It writes
+`secrets.json` (mode 600, token stored only as a hash) and shows a new token once, on your screen. You'll paste the
+token into the Claude Code secure form in step 5, and nowhere else.
 
 ```bash
-umask 077
-cat > secrets.json <<EOF
-{
-  "tokenSha256": "$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)",
-  "worlds": {
-    "WORLD_ID": { "userId": "USER_ID_FROM_STEP_1", "password": "CLAUDE_GM_PASSWORD" }
-  }
-}
-EOF
-unset TOKEN
-nano secrets.json   # fill in WORLD_ID, userId and password
+bash ~/claude-login/configure.sh
 ```
 
-A `"*"` key instead of a world id applies to any world not listed. That only works if the user id is the same in
-those worlds, which it usually isn't.
+- **Another world:** launch it and run the script again. Entries for other worlds are kept.
+- **New token:** run `bash ~/claude-login/configure.sh --new-token`. The old token stops working at once.
 
 Start the gate with pm2 so it survives reboots:
 
@@ -112,7 +101,7 @@ Paste the token there, never into chat.
 ## Updating
 
 ```bash
-cd ~/claude-login && curl -fsSLO https://raw.githubusercontent.com/evanwapowell/foundry-cloud-bridge/main/gate/gate.mjs && pm2 restart claude-login
+cd ~/claude-login && for f in gate.mjs configure.sh; do curl -fsSLO https://raw.githubusercontent.com/evanwapowell/foundry-cloud-bridge/main/gate/$f; done && pm2 restart claude-login
 ```
 
 ## Errors
