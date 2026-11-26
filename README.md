@@ -57,6 +57,10 @@ foundry status | reload | stop
   circular references are marked. Keys containing "token" are **not** redacted, unlike the Chrome extension.
 - **Sessions that expire are renewed automatically.** If the page lands on the join screen, the next command logs
   in again.
+- **The map renders in software** (no GPU), at a few frames per second. GM actions are unaffected: they change
+  the world's data, and players' own browsers draw it at full speed. The bridge sets Foundry's performance mode
+  (a per-browser setting) to low and uses a 1280×800 view to keep this browser responsive. Wait a moment after a
+  move before taking a screenshot.
 - **Audio is muted.** It would play inside the cloud machine anyway. Foundry playlists still play for everyone
   else, because playback is per client.
 - **What doesn't carry over from local sessions:** anything that needs the owner's own browser or computer,
