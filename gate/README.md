@@ -58,44 +58,50 @@ pm2 start ~/claude-login/gate.mjs --name claude-login
 pm2 save
 ```
 
-## 3. Route `/claude-login` in Caddy
+## 3. Give the gate its own host name and route it in Caddy
 
-Edit `/etc/caddy/Caddyfile`. Keep your existing lines, and wrap the Foundry proxy so `/claude-login` goes to the
-gate and the token header never reaches Foundry:
+**Why a separate host:** a Claude Code cloud environment's proxy intercepts every host that has a network secret,
+and intercepted connections can't upgrade to WebSocket, which Foundry's game connection needs. So the token goes
+to a login host (e.g. `gm-login.your.domain`) that only serves the gate. Your Foundry host carries no secret and
+works normally. The gate sets the session cookie for your Foundry domain and redirects there.
 
-```caddy
-your.domain {
-    handle /claude-login {
-        reverse_proxy 127.0.0.1:30001
-    }
-    handle {
-        reverse_proxy localhost:30000 {
-            header_up -Authorization
-        }
-    }
-    encode zstd gzip
-}
-```
-
-Then reload Caddy:
-
-```bash
-sudo systemctl reload caddy
-```
+1. **DNS:** add an `A` record for `gm-login.your.domain` pointing to the same IP as `your.domain`, at your domain's
+   DNS provider. Check that it resolves with `dig +short gm-login.your.domain`.
+2. **Gate:** tell the gate where Foundry is, and restart it with that setting:
+   ```bash
+   GATE_GAME_URL=https://your.domain pm2 restart claude-login --update-env && pm2 save
+   ```
+   The log line should now say `login host mode`.
+3. **Caddy:** add a site block for the login host. Caddy gets its certificate automatically. Your Foundry block
+   stays as it is.
+   ```caddy
+   gm-login.your.domain {
+       handle /claude-login {
+           reverse_proxy 127.0.0.1:30001
+       }
+       respond 404
+   }
+   ```
+   If you added a `/claude-login` route inside your Foundry block earlier, you can leave it; it does no harm.
+   Keep `header_up -Authorization` on the Foundry proxy as a precaution.
+4. Validate, then reload:
+   ```bash
+   sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+   ```
 
 ## 4. Test it from the server
 
-With a world launched, this should print `302` and a `session=` cookie:
+With a world launched, this should print `302`, a `Location` on your Foundry host, and a `session=` cookie with `Domain=your.domain`:
 
 ```bash
-curl -si -H "Authorization: Bearer <the token>" https://your.domain/claude-login | grep -iE '^HTTP|^location|^set-cookie'
+curl -si -H "Authorization: Bearer <the token>" https://gm-login.your.domain/claude-login | grep -iE '^HTTP|^location|^set-cookie'
 ```
 
 Without the header it should print `403`. Watch attempts with `pm2 logs claude-login`.
 
 ## 5. Give Claude the token
 
-In a Claude Code cloud session on the right environment, Claude asks for a network secret for your Foundry host.
+In a Claude Code cloud session on the right environment, Claude asks for a network secret for the **login host** (not the Foundry host).
 Paste the token there, never into chat.
 
 ## Updating

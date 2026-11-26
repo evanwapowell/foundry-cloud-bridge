@@ -57,7 +57,7 @@ async function start() {
     const log = openSync(config.logFile, 'a');
     spawn(process.execPath, [DAEMON], { detached: true, stdio: ['ignore', log, log], env: process.env }).unref();
   }
-  const deadline = Date.now() + 240_000;
+  const deadline = Date.now() + 240_000;   // login + world load (READY_TIMEOUT in the daemon is 180 s)
   let last;
   while (Date.now() < deadline) {
     const s = await send({ cmd: 'status' }, 5_000).catch(() => null);

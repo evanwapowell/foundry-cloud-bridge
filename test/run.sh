@@ -62,6 +62,14 @@ curl -s $FOUNDRY_URL/__expire >/dev/null
 $FOUNDRY eval 'location.reload()' >/dev/null 2>&1; sleep 1
 check "session expired -> logs in again" '"api": "mock"' "$($FOUNDRY eval 'GM.info()' 2>&1)"
 
+# Login-host mode: the gate on its own host sets the cookie for the Foundry domain and redirects there
+GATE_PORT=30002 GATE_GAME_URL=http://game.test GATE_SECRETS=$WORK/secrets.json node "$ROOT/gate/gate.mjs" > "$WORK/gate2.log" 2>&1 & GATE2=$!
+for _ in $(seq 50); do curl -s -o /dev/null http://127.0.0.1:30002/ && break; sleep 0.1; done
+hdrs=$(curl -s -D - -o /dev/null -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30002/claude-login)
+check "login host: absolute redirect" "Location: http://game.test/game" "$hdrs"
+check "login host: cookie for game domain" "Domain=game.test" "$hdrs"
+kill $GATE2
+
 for i in 1 2 3 4 5; do curl -s -o /dev/null -H 'Authorization: Bearer wrong' $FOUNDRY_URL/claude-login; done
 check "gate: locks after 5 bad tokens" 429 "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" $FOUNDRY_URL/claude-login)"
 

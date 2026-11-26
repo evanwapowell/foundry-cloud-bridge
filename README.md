@@ -10,9 +10,9 @@ that logs in once, keeps the Foundry tab open, and runs commands in it.
 ```
 cloud session                                            Foundry server
 ─────────────                                            ──────────────
-foundry eval 'GM.board()'                                Caddy ─┬─ /claude-login ─▶ gate ─▶ logs in as Claude GM
-  └▶ bridge (headless Chromium, one Foundry tab) ──────▶        └─ everything else ─▶ Foundry
-       the environment's proxy adds the token to requests for the Foundry host; the session can't read it
+foundry eval 'GM.board()'                                Caddy ─┬─ gm-login host /claude-login ─▶ gate ─▶ logs in as Claude GM
+  └▶ bridge (headless Chromium, one Foundry tab) ──────▶        └─ Foundry host ─▶ Foundry
+       the environment's proxy adds the token to requests for the login host only; the session can't read it
 ```
 
 | Part | Where it runs | What it does |
@@ -24,9 +24,11 @@ foundry eval 'GM.board()'                                Caddy ─┬─ /claude
 
 1. **Server:** install the gate. See [gate/README.md](gate/README.md).
 2. **Cloud environment** (the one your Foundry sessions use):
-   - **Environment variable:** `FOUNDRY_URL=https://<your Foundry host>`
-   - **Network secret** for that host, holding the gate token (Bearer). Claude asks for it with a secure form;
-     never paste it into chat.
+   - **Environment variables:** `FOUNDRY_URL=https://<your Foundry host>` and
+     `FOUNDRY_LOGIN_URL=https://<login host>/claude-login`
+   - **Network secret for the login host only,** holding the gate token (Bearer). Claude asks for it with a secure
+     form; never paste it into chat. **Don't** put a secret on the Foundry host. The proxy intercepts hosts that have
+     one, and intercepted connections can't open WebSockets, so Foundry would never finish loading.
    - **Setup script**, so every session gets the `foundry` command:
      ```bash
      rm -rf /opt/foundry-cloud-bridge
@@ -70,12 +72,13 @@ foundry status | reload | stop
 | Gate answer | Meaning |
 | --- | --- |
 | 403 | Token missing or wrong: the network secret isn't saved for this host, or it was rotated |
-| 404 | No gate at `/claude-login`: Caddy route missing |
+| 404 | No gate at the login URL: Caddy block or `FOUNDRY_LOGIN_URL` wrong |
 | 429 | Gate locked after 5 bad tokens (15 min, or `pm2 restart claude-login`) |
 | 503 | No world launched, or no Claude GM entry for the running world in `secrets.json` |
 | 502 | Foundry refused the Claude GM password in `secrets.json` |
 
-If the browser's request doesn't get the token, the bridge falls back to `curl` (same proxy) and hands the session
+If the world never finishes loading and `foundry console` shows WebSocket errors, the Foundry host has a network
+secret; move it to the login host. If the browser's request doesn't get the token, the bridge falls back to `curl` (same proxy) and hands the session
 cookie to the browser.
 
 ## Development

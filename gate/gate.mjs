@@ -26,6 +26,11 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 const PORT = Number(process.env.GATE_PORT || 30001);
 const FOUNDRY = (process.env.FOUNDRY_INTERNAL_URL || 'http://127.0.0.1:30000').replace(/\/$/, '');
 const SECRETS_FILE = process.env.GATE_SECRETS || new URL('./secrets.json', import.meta.url).pathname;
+// When the gate is reached on its own login host (e.g. gm-login.example.com, so the Foundry host itself carries no
+// network secret), set GATE_GAME_URL to the Foundry address: the session cookie is then set for that domain and the
+// redirect goes there. Unset: same-host mode (gate at <foundry host>/claude-login).
+const GAME_URL = (process.env.GATE_GAME_URL || '').replace(/\/$/, '');
+const COOKIE_DOMAIN = process.env.GATE_COOKIE_DOMAIN || (GAME_URL ? new URL(GAME_URL).hostname : '');
 
 const MAX_FAILURES = 5;                // bad tokens allowed per window...
 const WINDOW_MS = 15 * 60 * 1000;      // ...in this window, then the gate refuses everyone until it passes
@@ -126,9 +131,11 @@ createServer(async (req, res) => {
     const { world, setCookie, redirect } = await login(secrets);
     log(req, `login ok (${world})`);
     // Same Path/SameSite/expiry Foundry chose; Secure added because the public side is HTTPS.
+    let cookie = /;\s*secure/i.test(setCookie) ? setCookie : `${setCookie}; Secure`;
+    if (COOKIE_DOMAIN) cookie = `${cookie.replace(/;\s*domain=[^;]*/i, '')}; Domain=${COOKIE_DOMAIN}`;
     res.writeHead(302, {
-      'Set-Cookie': /;\s*secure/i.test(setCookie) ? setCookie : `${setCookie}; Secure`,
-      Location: redirect,
+      'Set-Cookie': cookie,
+      Location: GAME_URL && redirect.startsWith('/') ? GAME_URL + redirect : redirect,
       'Cache-Control': 'no-store',
     });
     res.end();
@@ -136,4 +143,4 @@ createServer(async (req, res) => {
     log(req, `login failed: ${e.message}`);
     deny(res, e.code || 502, 'Login failed; see gate log');
   }
-}).listen(PORT, '127.0.0.1', () => console.log(`claude-login gate on 127.0.0.1:${PORT} -> ${FOUNDRY}`));
+}).listen(PORT, '127.0.0.1', () => console.log(`claude-login gate on 127.0.0.1:${PORT} -> ${FOUNDRY}${GAME_URL ? ` (login host mode: cookie for ${COOKIE_DOMAIN}, redirect to ${GAME_URL})` : ''}`));
