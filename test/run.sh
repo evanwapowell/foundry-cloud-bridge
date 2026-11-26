@@ -5,6 +5,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d)
 FOUNDRY="node $ROOT/bin/foundry"
+unset FOUNDRY_LOGIN_URL FOUNDRY_GATE_TOKEN   # ignore the cloud environment's settings
 export FOUNDRY_URL=http://127.0.0.1:30000
 export FOUNDRY_BRIDGE_SOCK=$WORK/bridge.sock FOUNDRY_BRIDGE_LOG=$WORK/bridge.log
 TOKEN=test-token-$RANDOM
